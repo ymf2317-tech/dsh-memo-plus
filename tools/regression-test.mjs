@@ -90,7 +90,7 @@ globalThis.marked = {
   },
 }
 
-// 构造测试数据：250 篇文档（测试 >200 分页），含背诵本/真题/教材
+// 构造测试数据：290 篇文档（测试 >200 分页），含背诵本/真题/解析/教材
 const MOCK_DOCS = []
 for (let i = 1; i <= 10; i++) {
   MOCK_DOCS.push({ id: `rec-${i}`, title: `第${i}章 背诵内容`, collection: 'kaoyan', tags: ['考研', '背诵本'], chunkCount: 2, chars: 500 })
@@ -98,8 +98,17 @@ for (let i = 1; i <= 10; i++) {
 for (let i = 1; i <= 240; i++) {
   MOCK_DOCS.push({ id: `txt-${i}`, title: `第${Math.ceil(i / 2)}章 教材 › 第${(i % 2) + 1}节(${i}/240)`, collection: 'kaoyan', tags: ['考研', '教材'], chunkCount: 3, chars: 800 })
 }
+for (let year = 2006; year <= 2025; year++) {
+  MOCK_DOCS.push({ id: `exam-${year}`, title: `北京工业大学 ${year} 年硕士研究生入学考试试题`, collection: 'kaoyan', tags: ['考研', '真题'], chunkCount: 4, chars: 900 })
+  MOCK_DOCS.push({ id: `answer-${year}`, title: `北京工业大学 ${year} 年真题答案详解`, collection: 'kaoyan', tags: ['考研', '解析'], chunkCount: 6, chars: 1200 })
+}
 
 const DOC_BODIES = {
+  'answer-2006': '---\ntitle: 北京工业大学 2006 年真题答案详解\n---\n\n# 2006 年真题答案\n\n2006 年解析正文。',
+  'answer-2007': '---\ntitle: 北京工业大学 2007 年真题答案详解\n---\n\n# 2007 年真题答案\n\n2007 年解析正文。',
+  'answer-2008': '---\ntitle: 北京工业大学 2008 年真题答案详解\n---\n\n# 2008 年真题答案\n\n2008 年解析正文。',
+  'exam-2006': '---\ntitle: 北京工业大学 2006 年硕士研究生入学考试试题\n---\n\n# 2006 年真题\n\n2006 年题目正文。',
+  'exam-2007': '---\ntitle: 北京工业大学 2007 年硕士研究生入学考试试题\n---\n\n# 2007 年真题\n\n2007 年题目正文。',
   'rec-3': [
     '---',
     'title: 第3章 背诵内容',
@@ -187,19 +196,67 @@ const SEARCH_HITS = [
 ]
 
 const fetchLog = []
+const POST_BODIES = []
+const CREATED_DOCS = []
+const MOCK_TRASH = []
 globalThis.fetch = async (url, init) => {
   const u = new URL(String(url), 'http://127.0.0.1:3081')
   const route = u.pathname.replace('/kb-api/', '')
-  fetchLog.push({ route, params: Object.fromEntries(u.searchParams.entries()), method: (init && init.method) || 'GET' })
+  const method = (init && init.method) || 'GET'
+  fetchLog.push({ route, params: Object.fromEntries(u.searchParams.entries()), method })
+  if (method === 'POST') {
+    const payload = JSON.parse(String(init.body || '{}'))
+    POST_BODIES.push({ route, payload })
+    if (route === 'add') {
+      const meta = { id: 'note-new-1', title: payload.title, collection: payload.collection, tags: payload.tags, chunkCount: 1, chars: String(payload.text || '').length }
+      CREATED_DOCS.push(meta)
+      DOC_BODIES[meta.id] = '# ' + meta.title + '\n\n' + payload.text
+      return { status: 200, ok: true, json: async () => meta }
+    }
+    if (route === 'update') {
+      const meta = MOCK_DOCS.find((d) => d.id === payload.id) || CREATED_DOCS.find((d) => d.id === payload.id)
+      if (meta) Object.assign(meta, { title: payload.title || meta.title, tags: payload.tags || meta.tags })
+      if (DOC_BODIES[payload.id]) DOC_BODIES[payload.id] = '# ' + (payload.title || meta?.title || '') + '\n\n' + String(payload.text || '')
+      return { status: 200, ok: true, json: async () => ({ ok: true, id: payload.id }) }
+    }
+    if (route === 'delete') {
+      const index = MOCK_DOCS.findIndex((d) => d.id === payload.id)
+      const createdIndex = CREATED_DOCS.findIndex((d) => d.id === payload.id)
+      const meta = index >= 0 ? MOCK_DOCS[index] : CREATED_DOCS[createdIndex]
+      if (!meta) return { status: 400, ok: false, json: async () => ({ error: 'document not found' }) }
+      if (index >= 0) MOCK_DOCS.splice(index, 1)
+      if (createdIndex >= 0) CREATED_DOCS.splice(createdIndex, 1)
+      MOCK_TRASH.unshift({ ...meta, trashedAt: new Date().toISOString() })
+      return { status: 200, ok: true, json: async () => ({ id: payload.id, title: meta.title, trashed: true }) }
+    }
+    if (route === 'restore') {
+      const index = MOCK_TRASH.findIndex((d) => d.id === payload.id)
+      if (index < 0) return { status: 400, ok: false, json: async () => ({ error: 'not found in trash' }) }
+      const [meta] = MOCK_TRASH.splice(index, 1)
+      const restored = { ...meta }
+      delete restored.trashedAt
+      CREATED_DOCS.push(restored)
+      return { status: 200, ok: true, json: async () => restored }
+    }
+    if (route === 'purge') {
+      const index = MOCK_TRASH.findIndex((d) => d.id === payload.id)
+      if (index < 0) return { status: 400, ok: false, json: async () => ({ error: 'not found in trash' }) }
+      MOCK_TRASH.splice(index, 1)
+      return { status: 200, ok: true, json: async () => ({ id: payload.id, purged: true }) }
+    }
+  }
   if (route === 'status') {
-    return { status: 200, ok: true, json: async () => ({ configured: true, docs: MOCK_DOCS.length, chunks: 500, collections: [{ name: 'kaoyan', docs: MOCK_DOCS.length }] }) }
+    return { status: 200, ok: true, json: async () => ({ configured: true, docs: MOCK_DOCS.length + CREATED_DOCS.length, chunks: 500, collections: [{ name: 'kaoyan', docs: MOCK_DOCS.length }, { name: '笔记', docs: CREATED_DOCS.length }] }) }
+  }
+  if (route === 'trash') {
+    return { status: 200, ok: true, json: async () => ({ items: MOCK_TRASH.slice() }) }
   }
   if (route === 'docs') {
     const col = u.searchParams.get('collection') || ''
     const tag = u.searchParams.get('tag') || ''
     const offset = Number(u.searchParams.get('offset') || 0)
     const limit = Math.min(200, Number(u.searchParams.get('limit') || 50))
-    let filtered = MOCK_DOCS.slice()
+    let filtered = MOCK_DOCS.concat(CREATED_DOCS).slice()
     if (col) filtered = filtered.filter((d) => d.collection === col)
     if (tag) filtered = filtered.filter((d) => d.tags.includes(tag))
     return { status: 200, ok: true, json: async () => ({ total: filtered.length, offset, limit, docs: filtered.slice(offset, offset + limit) }) }
@@ -218,7 +275,10 @@ globalThis.fetch = async (url, init) => {
         }),
       }
     }
-    return { status: 200, ok: true, json: async () => ({ total: SEARCH_HITS.length, results: SEARCH_HITS }) }
+    const col = u.searchParams.get('collection') || ''
+    const active = MOCK_DOCS.concat(CREATED_DOCS).map((d) => d.id)
+    const visible = SEARCH_HITS.filter((hit) => (hit.docId === 'sem-1' || active.includes(hit.docId)) && (!col || hit.collection === col))
+    return { status: 200, ok: true, json: async () => ({ total: visible.length, results: visible }) }
   }
   if (route === 'doc') {
     const id = u.searchParams.get('id')
@@ -234,7 +294,7 @@ globalThis.fetch = async (url, init) => {
         }),
       }
     }
-    const meta = MOCK_DOCS.find((d) => d.id === id) || { id, title: id, collection: 'kaoyan', tags: ['背诵本'] }
+    const meta = MOCK_DOCS.find((d) => d.id === id) || CREATED_DOCS.find((d) => d.id === id) || { id, title: id, collection: 'kaoyan', tags: ['背诵本'] }
     const content = DOC_BODIES[id] || `---\ntitle: ${meta.title}\n---\n\n# ${meta.title}\n\n正文`
     return {
       status: 200, ok: true,
@@ -289,7 +349,7 @@ check('docSortKey 支持半角分片 (2/3)', T.docSortKey('第一章 第一节(2
 
 // 1.7 分页拉全 >200 篇文档 & 续拉 >4000 行长文
 const allDocsRes = await T.fetchAllDocs('kaoyan', '')
-check('fetchAllDocs 分页拉全全部 250 篇（不再被 40/200 截断）', allDocsRes.docs.length === 250, 'got=' + allDocsRes.docs.length)
+check('fetchAllDocs 分页拉全全部 290 篇（不再被 40/200 截断）', allDocsRes.docs.length === 290, 'got=' + allDocsRes.docs.length)
 const fullLong = await T.fetchFullDoc('long-1')
 check('fetchFullDoc 续拉完整 4500 行（不再静默截断于 4000 行）', fullLong.content.split('\n').length === 4500, 'lines=' + fullLong.content.split('\n').length)
 
@@ -304,6 +364,9 @@ function textOf(node) {
   if (node == null) return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   return (node.children || []).map(textOf).join('')
+}
+function tHasError() {
+  return findAll(tree, (n) => n.props && String(n.props.className || '') === 'kbs-err').some((n) => textOf(n).includes('未保存'))
 }
 
 // 模拟 .kbs-text 容器与每个 block / .kbs-mark 的真实几何位置
@@ -397,7 +460,7 @@ resetReact()
 renderAndBind()
 await settle(6, 60)
 const allRows = findAll(tree, (n) => n.props && n.props.className === 'kbs-row')
-check('场景A：文档列表完整展示 250 篇（无 40 篇截断）', allRows.length === 250, 'rows=' + allRows.length)
+check('场景A：文档列表完整展示 290 篇（无 40 篇截断）', allRows.length === 290, 'rows=' + allRows.length)
 
 // 点击第1章背诵本（纯阅读态）
 const rec1Row = allRows.find((r) => textOf(r).includes('第1章 背诵内容'))
@@ -417,11 +480,29 @@ await settle(6, 60)
 check('场景A：纯阅读换页后顶部绝不冒出假搜索导航 ‹ n/N ›', findAll(tree, (n) => n.props && n.props.className === 'kbs-nav').length === 0)
 check('场景A：未读过的新章打开时 scrollTop 自动归零回顶', vp.scrollTop === 0, 'scrollTop=' + vp.scrollTop)
 
+// 解析必须只在 20 篇解析间按年份连读，不能串进同名年份的纯真题。
+const backFromRec2 = findAll(tree, (n) => n.props && textOf(n) === '← 返回')[0]
+backFromRec2.props.onClick()
+await settle(4, 60)
+const answer2007Row = findAll(tree, (n) => n.props && n.props.className === 'kbs-row').find((r) => textOf(r).includes('2007 年真题答案详解'))
+check('场景A：找到 2007 年解析', !!answer2007Row)
+answer2007Row.props.onClick()
+await settle(6, 60)
+const answerFootBtns = findAll(tree, (n) => n.props && n.props.className === 'kbs-foot-btn')
+check('场景A：解析上一篇是 2006 年解析', answerFootBtns.some((b) => textOf(b).includes('2006 年真题答案详解')), answerFootBtns.map(textOf).join(' | '))
+check('场景A：解析下一篇是 2008 年解析', answerFootBtns.some((b) => textOf(b).includes('2008 年真题答案详解')), answerFootBtns.map(textOf).join(' | '))
+check('场景A：解析连读不串纯真题', answerFootBtns.every((b) => textOf(b).includes('真题答案详解')), answerFootBtns.map(textOf).join(' | '))
+const answer2008Btn = answerFootBtns.find((b) => textOf(b).includes('2008 年真题答案详解'))
+answer2008Btn.props.onClick()
+await settle(6, 60)
+const afterAnswerFootBtns = findAll(tree, (n) => n.props && n.props.className === 'kbs-foot-btn')
+check('场景A：解析换篇后下一篇是 2009 年解析', afterAnswerFootBtns.some((b) => textOf(b).includes('2009 年真题答案详解')), afterAnswerFootBtns.map(textOf).join(' | '))
+
 /* --- 场景 B：搜索精准落位 + 下一处不弹回 + 手动滚动不弹回 + 跨篇不死循环 + 上一处对称跨回 --- */
 // 点返回
-const back1 = findAll(tree, (n) => n.props && textOf(n) === '← 返回')[0]
+const backToList = findAll(tree, (n) => n.props && textOf(n) === '← 返回')[0]
 const beforeReturnFetches = fetchLog.length
-back1.props.onClick()
+backToList.props.onClick()
 await settle(4, 60)
 check('场景B：点击 ← 返回不触发冗余网络重拉', fetchLog.length === beforeReturnFetches, `before=${beforeReturnFetches} after=${fetchLog.length}`)
 
@@ -501,7 +582,7 @@ firstOli.props.onClick()
 await settle(4, 60)
 check('场景C：点目录跳转后停在目标标题（不弹回旧断点第 4 段）', vp.scrollTop < 100, 'scrollTop=' + vp.scrollTop)
 
-// 开编辑框后点顶部 › 切篇 → 编辑框必须自动关闭，绝不串篇！
+// 开编辑框后点顶部 › 切篇 → 未保存草稿必须拦住，绝不串篇！
 const editBtn = findAll(tree, (n) => n.props && textOf(n) === '编辑')[0]
 editBtn.props.onClick()
 await settle(2, 40)
@@ -509,7 +590,12 @@ check('场景C：已进入编辑态', findAll(tree, (n) => n.props && n.props.cl
 const topNextRes = findAll(tree, (n) => n.props && textOf(n) === '›')[0]
 topNextRes.props.onClick()
 await settle(5, 50)
-check('场景C：切篇后编辑态自动清空，防止旧草稿误写进下一篇', findAll(tree, (n) => n.props && n.props.className === 'kbs-edit-ta').length === 0)
+check('场景C：未保存草稿阻止切篇，原稿仍留在当前文档', findAll(tree, (n) => n.props && n.props.className === 'kbs-edit-ta').length === 1 && tHasError())
+findAll(tree, (n) => n.props && textOf(n) === '取消')[0].props.onClick()
+await settle(2, 40)
+topNextRes.props.onClick()
+await settle(5, 50)
+check('场景C：取消草稿后允许切篇', findAll(tree, (n) => n.props && n.props.className === 'kbs-edit-ta').length === 0)
 
 /* --- 场景 D：专注模式保留搜索导航 + 语义匹配无字面命中不卡死 --- */
 const focusBtn = findAll(tree, (n) => n.props && textOf(n) === '专注')[0]
@@ -536,6 +622,103 @@ semRows[0].props.onClick()
 await settle(5, 50)
 const semFoot = findAll(tree, (n) => n.props && n.props.className === 'kbs-foot-btn').map(textOf).join('|')
 check('场景D：纯语义匹配（0 字面命中）底部显示「上一条结果 / 下一条结果」不卡死', semFoot === '‹ 上一条结果|下一条结果 ›', semFoot)
+
+/* --- 场景 E：合并后的书柜支持新建笔记、分类，并再次编辑标题/正文/标签 --- */
+findAll(tree, (n) => n.props && textOf(n) === '← 返回')[0].props.onClick()
+await settle(3, 40)
+findAll(tree, (n) => n.props && textOf(n) === '＋ 新建')[0].props.onClick()
+await settle(2, 40)
+check('场景E：书柜出现新建表单', findAll(tree, (n) => n.props && n.props.className === 'kbs-new').length === 1)
+const fillNew = (label, value) => {
+  const form = findAll(tree, (n) => n.props && n.props.className === 'kbs-new')[0]
+  const field = form.children.find((node) => node && node.props && node.props.className === undefined && textOf(node).startsWith(label))
+  const input = findAll(field, (n) => n.props && n.props.value !== undefined)[0]
+  input.props.onChange({ target: { value } })
+}
+fillNew('标题', '合并测试笔记')
+fillNew('集合', '笔记')
+fillNew('分类标签', '学习, 英语, 学习')
+fillNew('正文', '这是新建笔记正文。')
+await settle(2, 40)
+findAll(tree, (n) => n.props && textOf(n) === '保存')[0].props.onClick()
+await settle(8, 60)
+const addPost = POST_BODIES.find((x) => x.route === 'add')
+check('场景E：新建走 POST /kb-api/add', !!addPost)
+check('场景E：新建 payload 含标题/正文/集合/去重分类', addPost?.payload.title === '合并测试笔记' && addPost.payload.text === '这是新建笔记正文。' && addPost.payload.collection === '笔记' && addPost.payload.tags.join(',') === '学习,英语' && addPost.payload.dedupe === false, JSON.stringify(addPost?.payload))
+check('场景E：新建后直接进入阅读态', textOf(findAll(tree, (n) => n.props && n.props.className === 'kbs-doc-title')[0] || {}) === '合并测试笔记', textOf(tree).slice(-1200))
+const editBtnE = findAll(tree, (n) => n.props && textOf(n) === '编辑')[0]
+if (editBtnE) editBtnE.props.onClick()
+await settle(2, 40)
+const editFields = findAll(tree, (n) => n.props && n.props.className === 'kbs-edit-fields')[0]
+const editInputs = findAll(editFields, (n) => n.props && n.props.value !== undefined)
+editInputs[0].props.onChange({ target: { value: '合并测试笔记（改）' } })
+editInputs[1].props.onChange({ target: { value: '学习, 重要' } })
+const editTa = findAll(tree, (n) => n.props && n.props.className === 'kbs-edit-ta')[0]
+editTa.props.onChange({ target: { value: '修改后的正文。' } })
+await settle(2, 40)
+findAll(tree, (n) => n.props && textOf(n) === '保存')[0].props.onClick()
+await settle(8, 60)
+const updatePost = POST_BODIES.filter((x) => x.route === 'update').pop()
+check('场景E：再次编辑同步提交 title/text/tags', updatePost?.payload.id === 'note-new-1' && updatePost.payload.title === '合并测试笔记（改）' && updatePost.payload.text === '修改后的正文。' && updatePost.payload.tags.join(',') === '学习,重要', JSON.stringify(updatePost?.payload))
+
+/* --- 场景 F：归档移出列表/检索，归档页可恢复；永久删除必须二次确认 --- */
+const archiveBtnE = findAll(tree, (n) => n.props && textOf(n) === '归档' && String(n.props.title || '').startsWith('归档：'))[0]
+check('场景F：阅读页提供归档按钮', !!archiveBtnE)
+editBtnE.props.onClick()
+await settle(2, 40)
+const beforeDirtyArchive = POST_BODIES.filter((x) => x.route === 'delete').length
+archiveBtnE.props.onClick()
+await settle(2, 40)
+check('场景F：未保存编辑时归档被拦截', POST_BODIES.filter((x) => x.route === 'delete').length === beforeDirtyArchive && tHasError())
+findAll(tree, (n) => n.props && textOf(n) === '取消')[0].props.onClick()
+await settle(2, 40)
+archiveBtnE.props.onClick()
+await settle(6, 60)
+const deletePost = POST_BODIES.find((x) => x.route === 'delete')
+check('场景F：归档走 POST /kb-api/delete', deletePost?.payload.id === 'note-new-1', JSON.stringify(deletePost?.payload))
+check('场景F：归档后退出当前文档', findAll(tree, (n) => n.props && n.props.className === 'kbs-doc-title').length === 0)
+check('场景F：归档后书柜列表移除该文档', !MOCK_DOCS.concat(CREATED_DOCS).some((d) => d.id === 'note-new-1'))
+check('场景F：归档后检索结果移除该文档', !(await fetch('http://127.0.0.1:3081/kb-api/search?q=位错').then((r) => r.json())).results.some((d) => d.docId === 'note-new-1'))
+
+findAll(tree, (n) => n.props && textOf(n) === '归档' && String(n.props.className || '').includes('kbs-btn'))[0].props.onClick()
+await settle(6, 60)
+check('场景F：归档入口打开回收站并显示文档', findAll(tree, (n) => n.props && String(n.props.className || '').includes('kbs-archive-row')).length === 1)
+const purgeBtnF = findAll(tree, (n) => n.props && textOf(n) === '永久删除')[0]
+purgeBtnF.props.onClick()
+await settle(2, 40)
+check('场景F：永久删除首次点击只显示确认、不发出请求', !POST_BODIES.some((x) => x.route === 'purge') && textOf(tree).includes('确认永久删除'))
+findAll(tree, (n) => n.props && textOf(n) === '取消')[0].props.onClick()
+await settle(2, 40)
+findAll(tree, (n) => n.props && textOf(n) === '恢复')[0].props.onClick()
+await settle(6, 60)
+const restorePost = POST_BODIES.find((x) => x.route === 'restore')
+check('场景F：恢复走 POST /kb-api/restore', restorePost?.payload.id === 'note-new-1')
+check('场景F：恢复后回收站移除并重回书柜', MOCK_TRASH.length === 0 && CREATED_DOCS.some((d) => d.id === 'note-new-1'))
+findAll(tree, (n) => n.props && textOf(n) === '← 返回')[0].props.onClick()
+await settle(3, 40)
+const noteChip = findAll(tree, (n) => n.props && n.props.className === 'kbs-chip' && /^笔记\s/.test(textOf(n)))[0]
+check('场景F：恢复后出现笔记集合入口', !!noteChip, textOf(tree).slice(0, 1500))
+noteChip.props.onClick()
+const searchAfterRestore = findAll(tree, (n) => n.props && String(n.props.placeholder || '').includes('搜随身书柜'))[0]
+searchAfterRestore.props.onChange({ target: { value: '' } })
+await settle(6, 60)
+const restoredRow = findAll(tree, (n) => n.props && n.props.className === 'kbs-row' && textOf(n).includes('合并测试笔记（改）'))[0]
+check('场景F：恢复后重新出现在书柜列表', !!restoredRow, JSON.stringify({ rows: findAll(tree, (n) => n.props && n.props.className === 'kbs-row').map(textOf), fetchLog: fetchLog.slice(-5) }))
+if (restoredRow) {
+  restoredRow.props.onClick()
+  await settle(6, 60)
+  findAll(tree, (n) => n.props && textOf(n) === '归档' && String(n.props.title || '').startsWith('归档：'))[0].props.onClick()
+  await settle(6, 60)
+  findAll(tree, (n) => n.props && textOf(n) === '归档' && String(n.props.className || '').includes('kbs-btn'))[0].props.onClick()
+  await settle(4, 40)
+  findAll(tree, (n) => n.props && textOf(n) === '永久删除')[0].props.onClick()
+  await settle(2, 40)
+  findAll(tree, (n) => n.props && textOf(n) === '确认永久删除')[0].props.onClick()
+  await settle(6, 60)
+  const purgePost = POST_BODIES.find((x) => x.route === 'purge')
+  check('场景F：确认后走 POST /kb-api/purge', purgePost?.payload.id === 'note-new-1')
+  check('场景F：永久删除后归档条目消失', MOCK_TRASH.length === 0)
+}
 
 /* ---------------- 汇总 ---------------- */
 console.log('\n✔ ' + ok.length + ' passed')

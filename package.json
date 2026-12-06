@@ -1,7 +1,7 @@
 {
   "name": "dsh-memo-plus",
-  "version": "0.4.0-ymfd.14",
-  "description": "DSH memo plugin: 知识库（检索/备忘/笔记三页签，marked 渲染）、memo list, notebook tab, long-text folding and touch-friendly UI. Independent fork of @adamcjm/dsh-memo.",
+  "version": "0.4.0-ymfd.18",
+  "description": "DSH memo plugin: 随身书柜（知识库检索/新建/分类/字号 + Markdown 阅读）与备忘。Independent fork of @adamcjm/dsh-memo.",
   "author": "adamcjm (upstream) / ymf2317-tech (fork)",
   "license": "MIT",
   "type": "module",

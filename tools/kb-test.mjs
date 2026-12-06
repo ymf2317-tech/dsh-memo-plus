@@ -192,7 +192,14 @@ render()
 await settle()
 check('搜索框存在', findAll(tree, (n) => n.props && String(n.props.placeholder || '').includes('搜随身书柜')).length === 1)
 check('集合 chip kaoyan', text().includes('kaoyan'), text().slice(0, 160))
-check('标签 chip 出现', text().includes('#教材'), text().slice(0, 160))
+const tagToggle = findAll(tree, (n) => n.props && String(n.props.className || '') === 'kbs-chip' && /^标签 /.test((n.children || []).join('')))[0]
+check('标签折叠开关存在', !!tagToggle, text().slice(0, 160))
+if (tagToggle) { tagToggle.props.onClick(); await settle(2) }
+check('标签 chip 展开后出现', text().includes('#教材'), text().slice(0, 160))
+if (tagToggle) {
+  const tagToggle2 = findAll(tree, (n) => n.props && String(n.props.className || '') === 'kbs-chip' && /^标签 /.test((n.children || []).join('')))[0]
+  if (tagToggle2) { tagToggle2.props.onClick(); await settle(2) }
+}
 check('文档列表 3 行', findAll(tree, (n) => n.props && n.props.className === 'kbs-row').length === 3)
 
 /* ---------------- 阅读视图 ---------------- */

@@ -149,7 +149,8 @@ const tree = expand(root)
 const t = texts(tree).join(' ')
 const tabs = findAll(tree, (n) => String(n.props.className || '').includes('dm-vtab'))
 console.log('页签数:', tabs.length, '→', tabs.map((x) => texts(x).join('')).join(' | '))
-console.log('页签文案齐全:', ['检索', '备忘', '笔记'].every((k) => t.includes(k)))
+console.log('页签文案齐全:', ['书柜', '备忘'].every((k) => t.includes(k)))
+console.log('已合并笔记页签:', !findAll(tree, (n) => String(n.props.className || '').includes('dm-vtab')).some((x) => texts(x).join('').startsWith('笔记')))
 console.log('含「随身书柜」标题:', t.includes('随身书柜'))
 
 const wrap = findAll(tree, (n) => String(n.props.className || '').includes('dm-wrap'))[0]
@@ -174,17 +175,7 @@ if (memoTab && memoTab.props.onClick) {
   console.log('备忘页签已选中:', !!(findAll(tree2, (n) => String(n.props.className || '').includes('dm-vtab')).find((x) => texts(x).join('') === '备忘') || {}).props?.className?.includes('on'))
 }
 
-// 切到「笔记」页签：列表页必须有搜索框（v0.4.0-ymfd.7）
-const noteTab = tabs.find((x) => texts(x).join('').startsWith('笔记'))
-if (noteTab && noteTab.props.onClick) {
-  noteTab.props.onClick()
-  cursor = 0
-  const tree3 = expand(tabComp({}))
-  const find = findAll(tree3, (n) => String(n.props.className || '') === 'dm-notefind')[0]
-  console.log('笔记页搜索框存在:', !!find)
-  console.log('笔记页搜索框占位文案:', !!(find && String(find.props.placeholder || '').includes('搜笔记')))
-  console.log('笔记页仍有新建入口:', findAll(tree3, (n) => String(n.props.className || '') === 'dm-newbtn').length === 1)
-}
+console.log('旧笔记区已由书柜接管:', findAll(tree, (n) => String(n.props.className || '') === 'dm-notelist').length === 0)
 
 // ---- 样式表内容断言：.kbs-* 必须真的在 <style> 里（曾经被拼在 ].join 之后成了死代码）----
 const css = (globalThis.__CSS_CAPTURED || []).join('\n')
